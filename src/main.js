@@ -1,5 +1,5 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -1066,6 +1066,144 @@ async function importSecureCrt() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Backup and restore
+// ---------------------------------------------------------------------------
+
+const BACKUP_FILTERS = [{ name: "SSHConsole backup", extensions: ["sshcbackup"] }];
+
+async function backupMenu() {
+  const choice = await modal({
+    title: "Backup",
+    body: h(
+      "div",
+      { class: "msg" },
+      "A backup is one encrypted file with your sessions, folders, settings, trusted host keys and saved passwords. " +
+        "Use it to move SSHConsole to a new PC, or keep it somewhere safe.",
+    ),
+    buttons: [
+      { label: "Cancel", value: null },
+      { label: "Restore from backup...", value: "restore" },
+      { label: "Create backup...", primary: true, value: "export" },
+    ],
+  });
+  if (choice === "export") await exportBackup();
+  else if (choice === "restore") await restoreBackup();
+}
+
+async function exportBackup() {
+  const pass1 = h("input", { type: "password" });
+  const pass2 = h("input", { type: "password" });
+  const err = h("div", { class: "note", style: "color:var(--danger)" });
+  const pass = await modal({
+    title: "Create backup",
+    body: h(
+      "div",
+      { style: "display:flex;flex-direction:column;gap:10px" },
+      h(
+        "div",
+        { class: "note" },
+        "Choose a passphrase for this backup. You will need it to restore. " +
+          "If you forget it, the backup cannot be opened by anyone, including you.",
+      ),
+      h("label", {}, "Passphrase (at least 8 characters)", pass1),
+      h("label", {}, "Repeat passphrase", pass2),
+      err,
+    ),
+    buttons: [
+      { label: "Cancel", value: null },
+      {
+        label: "Choose file...",
+        primary: true,
+        validate: () => {
+          if (pass1.value.length < 8) {
+            err.textContent = "Use at least 8 characters.";
+            return false;
+          }
+          if (pass1.value !== pass2.value) {
+            err.textContent = "The passphrases do not match.";
+            return false;
+          }
+          return true;
+        },
+        value: () => pass1.value,
+      },
+    ],
+  });
+  if (!pass) return;
+  const today = new Date().toISOString().slice(0, 10);
+  const path = await saveDialog({ title: "Save backup", defaultPath: `SSHConsole-backup-${today}.sshcbackup`, filters: BACKUP_FILTERS });
+  if (!path) return;
+  try {
+    const r = await invoke("export_backup", { path, passphrase: pass });
+    await message(
+      "Backup created",
+      `Saved ${r.sessions} session(s), ${r.passwords} saved password(s) and ${r.hostKeys} trusted host key(s) to:\n${path}`,
+    );
+  } catch (e) {
+    showError(e);
+  }
+}
+
+async function restoreBackup() {
+  const path = await openDialog({ title: "Choose backup file", multiple: false, directory: false, filters: BACKUP_FILTERS });
+  if (typeof path !== "string") return;
+  const pass = h("input", { type: "password" });
+  const mode = h(
+    "select",
+    {},
+    h("option", { value: "replace", text: "Replace: make this PC match the backup", selected: data.sessions.length === 0 }),
+    h("option", { value: "merge", text: "Merge: add and update sessions, keep the rest", selected: data.sessions.length > 0 }),
+  );
+  const go = await modal({
+    title: "Restore backup",
+    body: h(
+      "div",
+      { style: "display:flex;flex-direction:column;gap:10px" },
+      h("div", { class: "msg mono", text: path }),
+      h("label", {}, "Backup passphrase", pass),
+      h("label", {}, "How to restore", mode),
+      h("div", { class: "note" }, "Replace removes sessions that are not in the backup. Merge never removes anything."),
+    ),
+    buttons: [
+      { label: "Cancel", value: null },
+      { label: "Restore", primary: true, value: () => ({ passphrase: pass.value, mode: mode.value }) },
+    ],
+  });
+  if (!go) return;
+  try {
+    $("#st-conn").textContent = "Restoring backup...";
+    const r = await invoke("restore_backup", { path, passphrase: go.passphrase, mode: go.mode });
+    await reload();
+    applySettingsToTabs();
+    await message(
+      "Backup restored",
+      `Restored ${r.sessions} session(s), ${r.passwords} saved password(s) and ${r.hostKeys} trusted host key(s).`,
+    );
+  } catch (e) {
+    await reload().catch(() => {});
+    showError(e);
+  } finally {
+    updateStatus();
+  }
+}
+
+function applySettingsToTabs() {
+  const st = data.settings || {};
+  for (const t of tabs.values()) {
+    t.term.options.fontFamily = st.fontFamily || "Consolas, monospace";
+    t.term.options.fontSize = st.fontSize || 14;
+    t.term.options.scrollback = st.scrollback || 10000;
+    t.term.options.theme = currentTheme();
+    t.pane.style.background = currentTheme().background;
+    try {
+      t.fit.fit();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 async function openSettings() {
   const st = { ...data.settings };
   const winscp = h("input", { value: st.winscpPath || "", spellcheck: "false", placeholder: "Auto-detect" });
@@ -1158,6 +1296,7 @@ function wire() {
   $("#btn-new-folder").addEventListener("click", () => newFolder(selected && selected.type === "folder" ? selected.path : ""));
   $("#btn-import").addEventListener("click", importSecureCrt);
   $("#btn-settings").addEventListener("click", openSettings);
+  $("#btn-backup").addEventListener("click", backupMenu);
   $("#btn-sftp").addEventListener("click", () => {
     const cur = currentSession();
     if (!cur) return message("SFTP", "Open a tab or select a session first.");

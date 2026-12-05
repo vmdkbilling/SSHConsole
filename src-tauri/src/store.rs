@@ -181,6 +181,30 @@ impl Store {
         })
     }
 
+    /// Replace everything with restored data.
+    pub fn replace_all(&self, new: Data) -> Result<(), String> {
+        self.with(|d| *d = new)
+    }
+
+    /// Add or update restored sessions (matched by id) and folders, keeping
+    /// current settings and any sessions the backup doesn't know about.
+    pub fn merge_restored(&self, new: Data) -> Result<(), String> {
+        self.with(|d| {
+            for s in new.sessions {
+                if let Some(existing) = d.sessions.iter_mut().find(|e| e.id == s.id) {
+                    *existing = s;
+                } else {
+                    d.sessions.push(s);
+                }
+            }
+            for f in new.folders {
+                if !d.folders.contains(&f) {
+                    d.folders.push(f);
+                }
+            }
+        })
+    }
+
     /// Insert or update imported sessions, matching on folder + name so a
     /// second import updates rather than duplicates. Returns the stored
     /// entries (with their ids) in the same order.

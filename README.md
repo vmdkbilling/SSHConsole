@@ -57,6 +57,19 @@ Telnet and serial sessions are imported so that nothing is lost, but they are ma
 - Trusted host keys: `%APPDATA%\com.vmdkbilling.sshconsole\known_hosts`, in OpenSSH format
 - Passwords: Windows Credential Manager, under the `SSHConsole` service
 
+## Backup and moving to a new PC
+
+Click **Backup**, then **Create backup...**. This writes one `.sshcbackup` file containing:
+
+- your sessions and folders
+- your settings
+- your trusted host keys
+- your saved passwords
+
+The file is encrypted with AES-256-GCM, using a key derived from your passphrase with Argon2id. Keep the passphrase safe: without it, nobody can open the backup, including you.
+
+To restore on the new PC, install SSHConsole and click **Backup**, then **Restore from backup...**. Saved passwords go straight back into Credential Manager.
+
 ## Building locally
 
 You need Node.js 20 or later, a Rust stable toolchain, and the Visual Studio C++ build tools.

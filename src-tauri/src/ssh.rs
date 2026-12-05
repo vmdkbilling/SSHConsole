@@ -162,6 +162,10 @@ impl SshManager {
         self.conns.lock().await.get(tab).cloned()
     }
 
+    pub fn known_hosts_path(&self) -> &PathBuf {
+        &self.known_hosts
+    }
+
     /// Password used by a live tab, if it logged in with one.
     pub async fn tab_password(&self, tab: &str) -> Option<String> {
         self.get(tab).await.and_then(|c| c.password.clone())

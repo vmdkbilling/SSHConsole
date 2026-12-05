@@ -1,6 +1,7 @@
 // Hide the console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backup;
 mod creds;
 mod securecrt;
 mod ssh;
@@ -46,6 +47,8 @@ fn main() {
             securecrt::default_securecrt_path,
             securecrt::import_securecrt,
             winscp::open_winscp,
+            backup::export_backup,
+            backup::restore_backup,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SSHConsole");

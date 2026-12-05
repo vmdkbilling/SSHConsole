@@ -1,6 +1,6 @@
 [package]
 name = "sshconsole"
-version = "0.1.1"
+version = "0.1.2"
 description = "SSHConsole - a post-quantum SSH terminal for Windows"
 edition = "2021"
 rust-version = "1.89"
@@ -47,6 +47,11 @@ sha2 = "0.10"
 aes = "0.8"
 blowfish = "0.9"
 bcrypt-pbkdf = "0.10"
+
+# Encrypted backups.
+argon2 = "0.5"
+aes-gcm = "0.10"
+getrandom = "0.2"
 
 [profile.release]
 codegen-units = 1
