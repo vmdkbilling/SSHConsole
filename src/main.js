@@ -115,7 +115,7 @@ function modal(opts) {
   return p;
 }
 
-function buildModal({ title, body, buttons, warn = false, wide = false, onOpen }, resolve) {
+function buildModal({ title, body, buttons, warn = false, wide = false, onOpen, focusPrimary = false }, resolve) {
   const root = $("#modal-root");
   const prevFocus = document.activeElement;
   let done = false;
@@ -165,7 +165,7 @@ function buildModal({ title, body, buttons, warn = false, wide = false, onOpen }
   };
   document.addEventListener("keydown", onKey, true);
   root.append(backdrop);
-  const first = dialog.querySelector("input, select, textarea");
+  const first = focusPrimary ? null : dialog.querySelector("input, select, textarea");
   if (first) first.focus();
   else {
     const primary = buttonEls.find((b) => b.classList.contains("primary"));
@@ -714,12 +714,57 @@ function openSession(session) {
 }
 
 async function pasteInto(tab) {
+  let text;
   try {
-    const text = await readText();
-    if (text) tab.term.paste(text);
+    text = await readText();
   } catch {
-    /* clipboard empty or not text */
+    return; // clipboard empty or not text
   }
+  if (!text) return;
+  if ((data.settings || {}).confirmMultilinePaste !== false && /[\r\n]/.test(text)) {
+    if (!(await confirmPaste(text))) return;
+  }
+  tab.term.paste(text);
+}
+
+// Like SecureCRT: show multi-line clipboard text before sending it, so a
+// right-click can't flood the console by accident.
+async function confirmPaste(text) {
+  const lines = text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n").length;
+  const preview = h("textarea", {
+    readOnly: true,
+    rows: "14",
+    wrap: "off",
+    value: text,
+    style: "font-family:Consolas,monospace;font-size:12px;resize:vertical;white-space:pre;overflow:auto",
+  });
+  const dontAsk = h("input", { type: "checkbox" });
+  const ok = await modal({
+    title: "Confirm multi-line paste",
+    wide: true,
+    focusPrimary: true,
+    body: h(
+      "div",
+      { style: "display:flex;flex-direction:column;gap:8px" },
+      h("div", { class: "note", text: `Clipboard contents (${lines} line${lines === 1 ? "" : "s"}):` }),
+      preview,
+      h("label", { class: "check" }, dontAsk, "Do not show this dialog again"),
+    ),
+    buttons: [
+      { label: "Cancel", value: false },
+      { label: "Paste", primary: true, value: true },
+    ],
+  });
+  if (dontAsk.checked) {
+    const settings = { ...data.settings, confirmMultilinePaste: false };
+    try {
+      await invoke("save_settings", { settings });
+      data.settings = settings;
+    } catch {
+      /* keep asking if the setting could not be saved */
+    }
+  }
+  return !!ok;
 }
 
 function setTabStatus(tab, status) {
@@ -1230,6 +1275,7 @@ async function openSettings() {
   );
   const cos = h("input", { type: "checkbox", checked: !!st.copyOnSelect });
   const rcp = h("input", { type: "checkbox", checked: !!st.rightClickPaste });
+  const cmp = h("input", { type: "checkbox", checked: st.confirmMultilinePaste !== false });
   const body = h(
     "div",
     { style: "display:flex;flex-direction:column;gap:10px" },
@@ -1239,6 +1285,7 @@ async function openSettings() {
     h("div", { class: "row" }, h("label", {}, "Font size", size), h("label", {}, "Scrollback lines", scroll)),
     h("label", { class: "check" }, cos, "Copy text when selected"),
     h("label", { class: "check" }, rcp, "Right-click pastes"),
+    h("label", { class: "check" }, cmp, "Confirm before pasting multiple lines"),
   );
   const result = await modal({
     title: "Settings",
@@ -1257,6 +1304,7 @@ async function openSettings() {
           scrollback: parseInt(scroll.value, 10) || 10000,
           copyOnSelect: cos.checked,
           rightClickPaste: rcp.checked,
+          confirmMultilinePaste: cmp.checked,
           terminalTheme: theme.value,
         }),
       },

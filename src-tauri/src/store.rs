@@ -59,6 +59,8 @@ pub struct Settings {
     pub scrollback: u32,
     pub copy_on_select: bool,
     pub right_click_paste: bool,
+    /// Ask before pasting text that contains line breaks.
+    pub confirm_multiline_paste: bool,
     /// "light" (white background, the default) or "dark".
     pub terminal_theme: String,
 }
@@ -72,6 +74,7 @@ impl Default for Settings {
             scrollback: 10000,
             copy_on_select: true,
             right_click_paste: true,
+            confirm_multiline_paste: true,
             terminal_theme: "light".into(),
         }
     }
