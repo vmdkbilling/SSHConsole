@@ -30,6 +30,15 @@ fn main() {
             app.manage(AppState { ssh, store });
             Ok(())
         })
+        .on_window_event(|window, event| {
+            // Close every SSH session cleanly before the window goes away.
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                let mgr = window.state::<AppState>().ssh.clone();
+                tauri::async_runtime::block_on(async move {
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), mgr.disconnect_all()).await;
+                });
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             store::get_state,
             store::save_session,

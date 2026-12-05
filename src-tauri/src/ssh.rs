@@ -162,6 +162,20 @@ impl SshManager {
         self.conns.lock().await.get(tab).cloned()
     }
 
+    /// Send a clean SSH disconnect to every open connection (used when the
+    /// app is closing).
+    pub async fn disconnect_all(&self) {
+        let conns: Vec<Arc<Conn>> = self.conns.lock().await.drain().map(|(_, c)| c).collect();
+        for c in conns {
+            let h = c.handle.lock().await;
+            let _ = h
+                .disconnect(Disconnect::ByApplication, "SSHConsole closed", "en")
+                .await;
+        }
+        // Give the connection tasks a moment to put the messages on the wire.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+
     pub fn known_hosts_path(&self) -> &PathBuf {
         &self.known_hosts
     }
@@ -679,7 +693,7 @@ async fn run_session(
 
     let (ok, password, method) = authenticate(&mut handle, &s, &user, &store, &prompter, &chan).await?;
     if !ok {
-        let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
+        let _ = handle.disconnect(Disconnect::ByApplication, "Session closed by user", "en").await;
         return Err("Authentication failed.".into());
     }
 
@@ -700,7 +714,7 @@ async fn run_session(
     // The tab may have been closed while we were connecting.
     if mgr.cancelled.lock().await.remove(&tab) {
         let h = conn.handle.lock().await;
-        let _ = h.disconnect(Disconnect::ByApplication, "", "en").await;
+        let _ = h.disconnect(Disconnect::ByApplication, "Session closed by user", "en").await;
         return Ok(());
     }
     mgr.conns.lock().await.insert(tab.clone(), conn.clone());
@@ -724,10 +738,15 @@ async fn run_session(
         }
     }
 
-    mgr.conns.lock().await.remove(&tab);
+    {
+        let mut map = mgr.conns.lock().await;
+        if map.get(&tab).map(|c| Arc::ptr_eq(c, &conn)).unwrap_or(false) {
+            map.remove(&tab);
+        }
+    }
     {
         let h = conn.handle.lock().await;
-        let _ = h.disconnect(Disconnect::ByApplication, "", "en").await;
+        let _ = h.disconnect(Disconnect::ByApplication, "Session closed by user", "en").await;
     }
     let _ = chan.send(SshEvent::Closed { reason });
     Ok(())
@@ -786,7 +805,7 @@ pub async fn ssh_disconnect(state: State<'_, AppState>, tab_id: String) -> Resul
     match conn {
         Some(conn) => {
             let h = conn.handle.lock().await;
-            let _ = h.disconnect(Disconnect::ByApplication, "", "en").await;
+            let _ = h.disconnect(Disconnect::ByApplication, "Session closed by user", "en").await;
         }
         None => {
             state.ssh.cancelled.lock().await.insert(tab_id);

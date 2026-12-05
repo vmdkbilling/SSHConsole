@@ -338,14 +338,19 @@ function showMenu(e, items) {
     ...items.map((it) =>
       it === "-"
         ? h("div", { class: "rule" })
-        : h("div", {
-            class: "item" + (it.danger ? " danger" : ""),
-            text: it.label,
-            onclick: () => {
-              hideMenu();
-              it.action();
+        : h(
+            "div",
+            {
+              class: "item" + (it.danger ? " danger" : "") + (it.disabled ? " disabled" : ""),
+              onclick: () => {
+                if (it.disabled) return;
+                hideMenu();
+                it.action();
+              },
             },
-          }),
+            h("span", { text: it.label }),
+            it.hint ? h("span", { class: "hint", text: it.hint }) : null,
+          ),
     ),
   );
   menu.classList.remove("hidden");
@@ -368,6 +373,35 @@ function sessionMenu(e, s) {
     "-",
     { label: "Delete session", danger: true, action: () => deleteSession(s) },
   ]);
+}
+
+function tabMenu(e, tab) {
+  const all = [...tabs.values()];
+  const live = (t) => t.status !== "closed";
+  showMenu(e, [
+    { label: "Rename...", action: () => renameTab(tab) },
+    { label: "Reconnect", action: () => reconnectTab(tab) },
+    { label: "Disconnect", disabled: !live(tab), action: () => disconnectTab(tab) },
+    "-",
+    { label: "Close session", hint: "Ctrl+Shift+W", action: () => closeTab(tab.id) },
+    { label: "Close other sessions", disabled: all.length < 2, action: () => closeMany(all.filter((t) => t !== tab)) },
+    { label: "Close all not connected", disabled: !all.some((t) => !live(t)), action: () => closeMany(all.filter((t) => !live(t))) },
+    { label: "Close all sessions", action: () => closeMany(all) },
+    "-",
+    { label: "Clone session", action: () => openSession(tab.session) },
+    { label: "Open in WinSCP (SFTP)", hint: "Ctrl+Shift+S", action: () => openSftp(tab.session, tab.status === "connected" ? tab.connId : null) },
+  ]);
+}
+
+async function closeMany(list) {
+  const connected = list.filter((t) => t.status !== "closed").length;
+  if (connected > 1 && !(await confirmBox("Close sessions", `Disconnect and close ${connected} connected sessions?`, "Close all"))) return;
+  for (const t of list) closeTab(t.id);
+}
+
+async function renameTab(tab) {
+  const name = await askText("Rename tab", "Tab name", tab.label.textContent);
+  if (name) tab.label.textContent = name;
 }
 
 function folderMenu(e, path) {
@@ -660,18 +694,22 @@ function openSession(session) {
   );
   $("#tabs").append(tabEl);
 
-  const tab = { id, session, term, fit, pane, tabEl, dot, badge, status: "connecting", kex: null, auth: null };
+  const tab = { id, session, term, fit, pane, tabEl, dot, badge, label, status: "connecting", kex: null, auth: null, gen: 0, connId: null };
+  tabEl.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    tabMenu(e, tab);
+  });
   tabs.set(id, tab);
 
   term.onData((d) => {
     if (tab.status === "connected") {
-      invoke("ssh_write", { tabId: id, data: d }).catch(() => {});
+      invoke("ssh_write", { tabId: tab.connId, data: d }).catch(() => {});
     } else if (tab.status === "closed" && (d === "\r" || d === "\n")) {
       connectTab(tab);
     }
   });
   term.onResize(({ cols, rows }) => {
-    if (tab.status === "connected") invoke("ssh_resize", { tabId: id, cols, rows }).catch(() => {});
+    if (tab.status === "connected") invoke("ssh_resize", { tabId: tab.connId, cols, rows }).catch(() => {});
     if (activeTabId === id) updateStatus();
   });
   term.onSelectionChange(() => {
@@ -781,15 +819,26 @@ function connectTab(tab) {
   tab.auth = null;
   tab.badge.className = "badge hidden";
 
+  // Each connection attempt gets its own id, so events from an earlier
+  // attempt (after Reconnect) can never affect the new one.
+  tab.gen += 1;
+  const gen = tab.gen;
+  tab.connId = `${tab.id}:${gen}`;
   const channel = new Channel();
-  channel.onmessage = (ev) => handleEvent(tab, ev);
+  channel.onmessage = (ev) => {
+    if (tab.gen !== gen) {
+      if (ev.type === "prompt") invoke("answer_prompt", { id: ev.id, response: null }).catch(() => {});
+      return;
+    }
+    handleEvent(tab, ev);
+  };
   try {
     tab.fit.fit();
   } catch {
     /* ignore */
   }
   invoke("ssh_connect", {
-    tabId: tab.id,
+    tabId: tab.connId,
     session,
     cols: term.cols,
     rows: term.rows,
@@ -842,7 +891,7 @@ async function handleEvent(tab, ev) {
       } catch {
         /* ignore */
       }
-      invoke("ssh_resize", { tabId: tab.id, cols: term.cols, rows: term.rows }).catch(() => {});
+      invoke("ssh_resize", { tabId: tab.connId, cols: term.cols, rows: term.rows }).catch(() => {});
       if (activeTabId === tab.id) term.focus();
       break;
     case "closed":
@@ -942,10 +991,25 @@ function activateTab(id) {
   updateStatus();
 }
 
+function disconnectTab(tab) {
+  if (tab.connId) invoke("ssh_disconnect", { tabId: tab.connId }).catch(() => {});
+}
+
+function reconnectTab(tab) {
+  if (tab.status !== "closed") {
+    disconnectTab(tab);
+    tab.gen += 1; // ignore the old connection's remaining events
+    setTabStatus(tab, "closed");
+  }
+  termLine(tab.term, "\r\n--- Reconnecting ---", "36");
+  setTimeout(() => connectTab(tab), 300);
+}
+
 function closeTab(id) {
   const tab = tabs.get(id);
   if (!tab) return;
-  invoke("ssh_disconnect", { tabId: id }).catch(() => {});
+  disconnectTab(tab);
+  tab.gen += 1;
   tab.term.dispose();
   tab.pane.remove();
   tab.tabEl.remove();
@@ -1024,7 +1088,7 @@ function parseQuick(text) {
 
 function currentSession() {
   const tab = tabs.get(activeTabId);
-  if (tab) return { session: tab.session, tabId: tab.id };
+  if (tab) return { session: tab.session, tabId: tab.status === "connected" ? tab.connId : null };
   if (selected && selected.type === "session") {
     const s = sessionById(selected.id);
     if (s) return { session: s, tabId: null };
@@ -1352,13 +1416,7 @@ function wire() {
   });
   $("#btn-reconnect").addEventListener("click", () => {
     const tab = tabs.get(activeTabId);
-    if (!tab) return;
-    if (tab.status === "connected") {
-      invoke("ssh_disconnect", { tabId: tab.id }).catch(() => {});
-      setTabStatus(tab, "closed");
-    }
-    termLine(tab.term, "\r\n--- Reconnecting ---", "36");
-    setTimeout(() => connectTab(tab), 300);
+    if (tab) reconnectTab(tab);
   });
   $("#quick").addEventListener("keydown", (e) => {
     if (e.key !== "Enter") return;
