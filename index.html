@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SSHConsole</title>
+  </head>
+  <body>
+    <div id="app">
+      <header id="toolbar">
+        <div class="brand"><span class="brand-mark">&gt;_</span> SSHConsole</div>
+        <button id="btn-new" title="New session">+ New session</button>
+        <input id="quick" placeholder="Quick connect: user@host:port" spellcheck="false" />
+        <span class="sep"></span>
+        <button id="btn-sftp" title="Open this server in WinSCP (Ctrl+Shift+S)">SFTP</button>
+        <button id="btn-reconnect" title="Reconnect the current tab">Reconnect</button>
+        <span class="grow"></span>
+        <button id="btn-import" title="Import sessions from SecureCRT">Import SecureCRT</button>
+        <button id="btn-settings" title="Settings">Settings</button>
+      </header>
+
+      <div id="main">
+        <aside id="sidebar">
+          <div class="side-head">
+            <span>Sessions</span>
+            <span class="grow"></span>
+            <button class="icon" id="btn-new-folder" title="New folder">&#128193;+</button>
+          </div>
+          <input id="filter" placeholder="Filter sessions" spellcheck="false" />
+          <div id="tree" tabindex="0"></div>
+        </aside>
+        <div id="splitter"></div>
+
+        <section id="workspace">
+          <nav id="tabs"></nav>
+          <div id="panes">
+            <div id="welcome">
+              <div class="welcome-card">
+                <h1><span class="brand-mark">&gt;_</span> SSHConsole</h1>
+                <p>Double-click a session to connect, or type <code>user@host</code> in Quick connect.</p>
+                <p>Connections use post-quantum key exchange (ML-KEM hybrid) whenever the server supports it.
+                  Each tab shows a <span class="badge pq">PQ</span> or <span class="badge classic">Classical</span> badge.</p>
+                <p class="dim">Coming from SecureCRT? Use <b>Import SecureCRT</b> to bring over your sessions, folders and saved passwords.</p>
+              </div>
+            </div>
+          </div>
+          <footer id="status">
+            <span id="st-conn">Not connected</span>
+            <span id="st-kex"></span>
+            <span class="grow"></span>
+            <span id="st-size"></span>
+          </footer>
+        </section>
+      </div>
+    </div>
+
+    <div id="menu" class="menu hidden"></div>
+    <div id="modal-root"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
