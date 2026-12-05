@@ -64,6 +64,10 @@ pub enum SshEvent {
     Banner {
         text: String,
     },
+    /// How the user was authenticated, e.g. "Private key" or "Password".
+    Auth {
+        method: String,
+    },
     Connected,
     Closed {
         reason: String,
@@ -510,7 +514,7 @@ async fn authenticate(
     store: &crate::store::Store,
     prompter: &Prompter,
     chan: &Channel<SshEvent>,
-) -> Result<(bool, Option<String>), String> {
+) -> Result<(bool, Option<String>, String), String> {
     let mut methods: Option<MethodSet> = None;
 
     // 1. Public key, if the session has one.
@@ -522,7 +526,7 @@ async fn authenticate(
             .await
             .map_err(es)?
         {
-            AuthResult::Success => return Ok((true, None)),
+            AuthResult::Success => return Ok((true, None, "Private key".into())),
             AuthResult::Failure { remaining_methods, .. } => {
                 let _ = chan.send(SshEvent::Status {
                     message: "Server refused the key; trying password.".into(),
@@ -544,6 +548,7 @@ async fn authenticate(
         }
 
         let mut save_after = false;
+        let from_saved = next_pw.is_some();
         let pw = match next_pw.take() {
             Some(p) => p,
             None => {
@@ -556,7 +561,7 @@ async fn authenticate(
                     .ask("password", "Password", &msg, vec![field("Password", false)])
                     .await;
                 let Some(answer) = answer else {
-                    return Ok((false, None));
+                    return Ok((false, None, String::new()));
                 };
                 // answer[0] = password, answer[1] = "1" to save it.
                 save_after = answer.get(1).map(|v| v == "1").unwrap_or(false);
@@ -565,6 +570,7 @@ async fn authenticate(
         };
 
         let mut ok = false;
+        let mut via_kbdint = false;
         if allows(&methods, MethodKind::Password) {
             match h.authenticate_password(user, pw.clone()).await.map_err(es)? {
                 AuthResult::Success => ok = true,
@@ -573,6 +579,7 @@ async fn authenticate(
         }
         if !ok && allows(&methods, MethodKind::KeyboardInteractive) {
             ok = keyboard_interactive(h, user, Some(&pw), prompter, &mut methods).await?;
+            via_kbdint = ok;
         }
 
         if ok {
@@ -580,7 +587,11 @@ async fn authenticate(
                 creds::set(&s.id, &pw)?;
                 let _ = store.set_save_password(&s.id, true);
             }
-            return Ok((true, Some(pw)));
+            let mut method = String::from(if from_saved { "Saved password" } else { "Password" });
+            if via_kbdint {
+                method.push_str(" (keyboard-interactive)");
+            }
+            return Ok((true, Some(pw), method));
         }
         if used_saved {
             let _ = chan.send(SshEvent::Status {
@@ -589,7 +600,7 @@ async fn authenticate(
             used_saved = false;
         }
     }
-    Ok((false, None))
+    Ok((false, None, String::new()))
 }
 
 async fn run_session(
@@ -662,7 +673,7 @@ async fn run_session(
         s.username.trim().to_string()
     };
 
-    let (ok, password) = authenticate(&mut handle, &s, &user, &store, &prompter, &chan).await?;
+    let (ok, password, method) = authenticate(&mut handle, &s, &user, &store, &prompter, &chan).await?;
     if !ok {
         let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
         return Err("Authentication failed.".into());
@@ -689,6 +700,7 @@ async fn run_session(
         return Ok(());
     }
     mgr.conns.lock().await.insert(tab.clone(), conn.clone());
+    let _ = chan.send(SshEvent::Auth { method });
     let _ = chan.send(SshEvent::Connected);
 
     let mut reason = String::from("Connection closed.");

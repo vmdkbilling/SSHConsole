@@ -554,7 +554,7 @@ async function editSession(session) {
 // Terminals and tabs
 // ---------------------------------------------------------------------------
 
-const TERM_THEME = {
+const DARK_THEME = {
   background: "#0b1119",
   foreground: "#d8e1ee",
   cursor: "#57d9a3",
@@ -577,6 +577,35 @@ const TERM_THEME = {
   brightWhite: "#ffffff",
 };
 
+// White background, like SecureCRT's default.
+const LIGHT_THEME = {
+  background: "#ffffff",
+  foreground: "#000000",
+  cursor: "#000000",
+  cursorAccent: "#ffffff",
+  selectionBackground: "#add6ff",
+  black: "#000000",
+  brightBlack: "#767676",
+  red: "#c50f1f",
+  brightRed: "#e74856",
+  green: "#0f8a0c",
+  brightGreen: "#13a10e",
+  yellow: "#9a6b00",
+  brightYellow: "#b58900",
+  blue: "#0037da",
+  brightBlue: "#3b78ff",
+  magenta: "#881798",
+  brightMagenta: "#b4009e",
+  cyan: "#0b7f9f",
+  brightCyan: "#2a9bbd",
+  white: "#6c6c6c",
+  brightWhite: "#000000",
+};
+
+function currentTheme() {
+  return (data.settings || {}).terminalTheme === "dark" ? DARK_THEME : LIGHT_THEME;
+}
+
 function termLine(term, text, color = "90") {
   term.write(`\x1b[${color}m${String(text).replace(/\r?\n/g, "\r\n")}\x1b[0m\r\n`);
 }
@@ -589,13 +618,14 @@ function openSession(session) {
   const id = `tab${++tabCounter}`;
   const settings = data.settings || {};
   const pane = h("div", { class: "pane" });
+  pane.style.background = currentTheme().background;
   $("#panes").append(pane);
   const term = new Terminal({
     fontFamily: settings.fontFamily || "Consolas, monospace",
     fontSize: settings.fontSize || 14,
     scrollback: settings.scrollback || 10000,
     cursorBlink: true,
-    theme: TERM_THEME,
+    theme: currentTheme(),
     allowProposedApi: false,
   });
   const fit = new FitAddon();
@@ -630,7 +660,7 @@ function openSession(session) {
   );
   $("#tabs").append(tabEl);
 
-  const tab = { id, session, term, fit, pane, tabEl, dot, badge, status: "connecting", kex: null };
+  const tab = { id, session, term, fit, pane, tabEl, dot, badge, status: "connecting", kex: null, auth: null };
   tabs.set(id, tab);
 
   term.onData((d) => {
@@ -703,6 +733,7 @@ function connectTab(tab) {
   if (tab.status === "connected") return;
   setTabStatus(tab, "connecting");
   tab.kex = null;
+  tab.auth = null;
   tab.badge.className = "badge hidden";
 
   const channel = new Channel();
@@ -755,6 +786,10 @@ async function handleEvent(tab, ev) {
       if (activeTabId === tab.id) updateStatus();
       break;
     }
+    case "auth":
+      tab.auth = ev.method;
+      if (activeTabId === tab.id) updateStatus();
+      break;
     case "connected":
       setTabStatus(tab, "connected");
       try {
@@ -903,7 +938,8 @@ function updateStatus() {
   }
   const s = tab.session;
   const state = { connecting: "Connecting", connected: "Connected", closed: "Disconnected" }[tab.status] || tab.status;
-  conn.textContent = `${s.username ? s.username + "@" : ""}${s.host}:${s.port}  \u2022  ${state}`;
+  const via = tab.status === "connected" && tab.auth ? ` via ${tab.auth.charAt(0).toLowerCase()}${tab.auth.slice(1)}` : "";
+  conn.textContent = `${s.username ? s.username + "@" : ""}${s.host}:${s.port}  \u2022  ${state}${via}`;
   if (tab.kex) {
     kex.append(
       h("span", { class: "badge " + (tab.kex.pq ? "pq" : "classic"), text: tab.kex.pq ? "PQ" : "Classical" }),
@@ -1048,12 +1084,19 @@ async function openSettings() {
   const font = h("input", { value: st.fontFamily || "", spellcheck: "false" });
   const size = h("input", { type: "number", min: "8", max: "32", value: String(st.fontSize || 14) });
   const scroll = h("input", { type: "number", min: "500", max: "200000", step: "500", value: String(st.scrollback || 10000) });
+  const theme = h(
+    "select",
+    {},
+    h("option", { value: "light", text: "White background", selected: st.terminalTheme !== "dark" }),
+    h("option", { value: "dark", text: "Dark background", selected: st.terminalTheme === "dark" }),
+  );
   const cos = h("input", { type: "checkbox", checked: !!st.copyOnSelect });
   const rcp = h("input", { type: "checkbox", checked: !!st.rightClickPaste });
   const body = h(
     "div",
     { style: "display:flex;flex-direction:column;gap:10px" },
     h("label", {}, "WinSCP location", h("div", { class: "with-btn" }, winscp, browse)),
+    h("label", {}, "Terminal colors", theme),
     h("label", {}, "Terminal font", font),
     h("div", { class: "row" }, h("label", {}, "Font size", size), h("label", {}, "Scrollback lines", scroll)),
     h("label", { class: "check" }, cos, "Copy text when selected"),
@@ -1076,6 +1119,7 @@ async function openSettings() {
           scrollback: parseInt(scroll.value, 10) || 10000,
           copyOnSelect: cos.checked,
           rightClickPaste: rcp.checked,
+          terminalTheme: theme.value,
         }),
       },
     ],
@@ -1088,6 +1132,8 @@ async function openSettings() {
       t.term.options.fontFamily = result.fontFamily;
       t.term.options.fontSize = result.fontSize;
       t.term.options.scrollback = result.scrollback;
+      t.term.options.theme = currentTheme();
+      t.pane.style.background = currentTheme().background;
       try {
         t.fit.fit();
       } catch {
