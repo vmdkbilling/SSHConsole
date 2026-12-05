@@ -644,6 +644,69 @@ function termLine(term, text, color = "90") {
   term.write(`\x1b[${color}m${String(text).replace(/\r?\n/g, "\r\n")}\x1b[0m\r\n`);
 }
 
+const STATUS_ICON = { connecting: "\u2026", connected: "\u2713", closed: "\u2716" };
+
+// ---- Tab drag and drop (reorder) ----
+let draggingTabId = null;
+
+function clearDropMarks() {
+  for (const el of document.querySelectorAll(".tab.drop-before, .tab.drop-after")) {
+    el.classList.remove("drop-before", "drop-after");
+  }
+}
+
+function wireTabDrag(tabEl, id) {
+  tabEl.addEventListener("dragstart", (e) => {
+    draggingTabId = id;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/tab-id", id);
+    tabEl.classList.add("dragging");
+  });
+  tabEl.addEventListener("dragend", () => {
+    draggingTabId = null;
+    tabEl.classList.remove("dragging");
+    clearDropMarks();
+  });
+  tabEl.addEventListener("dragover", (e) => {
+    if (!draggingTabId || draggingTabId === id) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const r = tabEl.getBoundingClientRect();
+    const before = e.clientX < r.left + r.width / 2;
+    clearDropMarks();
+    tabEl.classList.add(before ? "drop-before" : "drop-after");
+  });
+  tabEl.addEventListener("drop", (e) => {
+    if (!draggingTabId || draggingTabId === id) return;
+    e.preventDefault();
+    const moving = tabs.get(draggingTabId);
+    if (!moving) return;
+    const r = tabEl.getBoundingClientRect();
+    if (e.clientX < r.left + r.width / 2) tabEl.before(moving.tabEl);
+    else tabEl.after(moving.tabEl);
+    clearDropMarks();
+    syncTabOrder();
+  });
+}
+
+// Keep the tabs Map in on-screen order (used by Ctrl+Tab and closing).
+function syncTabOrder() {
+  const ordered = [...$("#tabs").children].map((el) => el.getAttribute("data-tab-id"));
+  const entries = ordered.filter((tid) => tabs.has(tid)).map((tid) => [tid, tabs.get(tid)]);
+  tabs.clear();
+  for (const [k, v] of entries) tabs.set(k, v);
+}
+
+function tabListMenu(e) {
+  const items = [...tabs.values()].map((t) => ({
+    label: `${STATUS_ICON[t.status] || ""}  ${t.label.textContent}`,
+    hint: t.id === activeTabId ? "current" : "",
+    action: () => activateTab(t.id),
+  }));
+  if (!items.length) items.push({ label: "No open tabs", disabled: true, action: () => {} });
+  showMenu(e, items);
+}
+
 function openSession(session) {
   if (session.protocol !== "ssh2") {
     message("Not supported yet", `"${session.name}" is a ${session.protocol} session. SSHConsole only supports SSH2 for now.`);
@@ -666,14 +729,16 @@ function openSession(session) {
   term.loadAddon(fit);
   term.open(pane);
 
-  const dot = h("span", { class: "dot connecting" });
+  const dot = h("span", { class: "st connecting", text: STATUS_ICON.connecting });
   const badge = h("span", { class: "badge hidden" });
   const label = h("span", { class: "t-name", text: session.name || session.host });
   const tabEl = h(
     "div",
     {
       class: "tab",
-      title: `${session.username ? session.username + "@" : ""}${session.host}:${session.port}`,
+      title: `${session.name || session.host}\n${session.username ? session.username + "@" : ""}${session.host}:${session.port}`,
+      draggable: "true",
+      "data-tab-id": id,
       onclick: () => activateTab(id),
       onauxclick: (e) => {
         if (e.button === 1) closeTab(id);
@@ -693,6 +758,7 @@ function openSession(session) {
     }),
   );
   $("#tabs").append(tabEl);
+  wireTabDrag(tabEl, id);
 
   const tab = { id, session, term, fit, pane, tabEl, dot, badge, label, status: "connecting", kex: null, auth: null, gen: 0, connId: null };
   tabEl.addEventListener("contextmenu", (e) => {
@@ -807,7 +873,9 @@ async function confirmPaste(text) {
 
 function setTabStatus(tab, status) {
   tab.status = status;
-  tab.dot.className = "dot " + status;
+  tab.dot.className = "st " + status;
+  tab.dot.textContent = STATUS_ICON[status] || "";
+  tab.dot.title = { connecting: "Connecting", connected: "Connected", closed: "Disconnected" }[status] || "";
   if (activeTabId === tab.id) updateStatus();
 }
 
@@ -979,6 +1047,7 @@ function activateTab(id) {
   $("#welcome").classList.toggle("hidden", tabs.size > 0);
   const tab = tabs.get(id);
   if (tab) {
+    tab.tabEl.scrollIntoView({ block: "nearest", inline: "nearest" });
     requestAnimationFrame(() => {
       try {
         tab.fit.fit();
@@ -1409,6 +1478,21 @@ function wire() {
   $("#btn-import").addEventListener("click", importSecureCrt);
   $("#btn-settings").addEventListener("click", openSettings);
   $("#btn-backup").addEventListener("click", backupMenu);
+  $("#tab-list").addEventListener("click", (e) => {
+    e.stopPropagation();
+    tabListMenu(e);
+  });
+  // Mouse wheel scrolls the tab strip sideways.
+  $("#tabs").addEventListener(
+    "wheel",
+    (e) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        $("#tabs").scrollLeft += e.deltaY;
+      }
+    },
+    { passive: false },
+  );
   $("#btn-sftp").addEventListener("click", () => {
     const cur = currentSession();
     if (!cur) return message("SFTP", "Open a tab or select a session first.");
