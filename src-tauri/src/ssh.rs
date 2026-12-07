@@ -15,7 +15,7 @@ use std::time::Duration;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse};
-use russh::keys::{known_hosts, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
+use russh::keys::{known_hosts, Algorithm, EcdsaCurve, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
 use russh::{cipher, kex, mac, ChannelMsg, ChannelWriteHalf, Disconnect, MethodKind, MethodSet, Preferred};
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -259,6 +259,41 @@ fn preferred_for(policy: &str) -> Preferred {
         mac: Cow::Owned(macs),
         ..Preferred::DEFAULT
     }
+}
+
+/// Host key algorithms, most preferred first: post-quantum hybrid
+/// signatures, then P-384/P-521 and RSA (the NSA's interim choices), then
+/// Ed25519 and P-256.
+fn host_key_preference() -> Vec<Algorithm> {
+    vec![
+        Algorithm::MlDsa87P384,
+        Algorithm::MlDsa44Ed25519,
+        Algorithm::Ecdsa { curve: EcdsaCurve::NistP384 },
+        Algorithm::Ecdsa { curve: EcdsaCurve::NistP521 },
+        Algorithm::Rsa { hash: Some(HashAlg::Sha512) },
+        Algorithm::Rsa { hash: Some(HashAlg::Sha256) },
+        Algorithm::Ed25519,
+        Algorithm::Ecdsa { curve: EcdsaCurve::NistP256 },
+        Algorithm::Rsa { hash: None },
+    ]
+}
+
+fn key_type_of(a: &Algorithm) -> String {
+    match a {
+        Algorithm::Rsa { .. } => "ssh-rsa".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Like OpenSSH: for a server we already trust, ask first for the key types
+/// we have saved for it (so no new "unknown host key" prompt); for a new
+/// server, use the preference order above.
+fn host_key_order(known_types: &[String]) -> Vec<Algorithm> {
+    let (mut first, rest): (Vec<Algorithm>, Vec<Algorithm>) = host_key_preference()
+        .into_iter()
+        .partition(|a| known_types.iter().any(|k| *k == key_type_of(a)));
+    first.extend(rest);
+    first
 }
 
 fn is_pq(kex_name: &str) -> bool {
@@ -647,8 +682,15 @@ async fn run_session(
         message: format!("Connecting to {host}:{port} ..."),
     });
 
+    let known_types: Vec<String> = stored_keys(&mgr.known_hosts, &host, port)
+        .into_iter()
+        .map(|k| k.algorithm)
+        .collect();
+    let mut preferred = preferred_for(&s.kex_policy);
+    preferred.key = Cow::Owned(host_key_order(&known_types));
+
     let config = client::Config {
-        preferred: preferred_for(&s.kex_policy),
+        preferred,
         keepalive_interval: Some(Duration::from_secs(30)),
         keepalive_max: 4,
         nodelay: true,
@@ -871,4 +913,30 @@ pub fn clear_host_key(state: State<'_, AppState>, host: String, port: u16) -> Re
     let n = stored_keys(&state.ssh.known_hosts, host.trim(), port).len();
     forget_host(&state.ssh.known_hosts, host.trim(), port).map_err(es)?;
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_host_keeps_its_saved_key_type() {
+        let order = host_key_order(&["ssh-ed25519".to_string()]);
+        assert_eq!(order[0], Algorithm::Ed25519);
+        assert_eq!(order.len(), host_key_preference().len());
+    }
+
+    #[test]
+    fn known_rsa_host_uses_rsa_sha2() {
+        let order = host_key_order(&["ssh-rsa".to_string()]);
+        assert_eq!(order[0], Algorithm::Rsa { hash: Some(HashAlg::Sha512) });
+    }
+
+    #[test]
+    fn new_host_prefers_p384_over_ed25519() {
+        let order = host_key_order(&[]);
+        let pos = |a: &Algorithm| order.iter().position(|x| x == a).unwrap();
+        assert!(pos(&Algorithm::Ecdsa { curve: EcdsaCurve::NistP384 }) < pos(&Algorithm::Ed25519));
+        assert_eq!(key_type_of(&Algorithm::Ecdsa { curve: EcdsaCurve::NistP384 }), "ecdsa-sha2-nistp384");
+    }
 }
