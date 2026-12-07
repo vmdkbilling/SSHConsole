@@ -681,6 +681,14 @@ function currentTheme() {
   return (data.settings || {}).terminalTheme === "dark" ? DARK_THEME : LIGHT_THEME;
 }
 
+function applyPaneTheme(pane) {
+  const dark = (data.settings || {}).terminalTheme === "dark";
+  pane.style.background = currentTheme().background;
+  pane.style.setProperty("--term-track", dark ? "#101a26" : "#efefef");
+  pane.style.setProperty("--term-thumb", dark ? "#3d5272" : "#a3a3a3");
+  pane.style.setProperty("--term-thumb-hover", dark ? "#5d7aa3" : "#6b6b6b");
+}
+
 function termLine(term, text, color = "90") {
   term.write(`\x1b[${color}m${String(text).replace(/\r?\n/g, "\r\n")}\x1b[0m\r\n`);
 }
@@ -756,7 +764,7 @@ function openSession(session) {
   const id = `tab${++tabCounter}`;
   const settings = data.settings || {};
   const pane = h("div", { class: "pane" });
-  pane.style.background = currentTheme().background;
+  applyPaneTheme(pane);
   $("#panes").append(pane);
   const term = new Terminal({
     fontFamily: settings.fontFamily || "Consolas, monospace",
@@ -1414,7 +1422,7 @@ function applySettingsToTabs() {
     t.term.options.fontSize = st.fontSize || 14;
     t.term.options.scrollback = st.scrollback || 10000;
     t.term.options.theme = currentTheme();
-    t.pane.style.background = currentTheme().background;
+    applyPaneTheme(t.pane);
     try {
       t.fit.fit();
     } catch {
@@ -1493,7 +1501,7 @@ async function openSettings() {
       t.term.options.fontSize = result.fontSize;
       t.term.options.scrollback = result.scrollback;
       t.term.options.theme = currentTheme();
-      t.pane.style.background = currentTheme().background;
+      applyPaneTheme(t.pane);
       try {
         t.fit.fit();
       } catch {

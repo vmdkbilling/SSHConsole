@@ -107,8 +107,22 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .badge.classic { background: rgba(240, 180, 76, .12); color: var(--warn); border: 1px solid rgba(240, 180, 76, .5); }
 
 #panes { flex: 1; position: relative; min-height: 0; background: #0b1119; }
-.pane { position: absolute; inset: 0; padding: 4px 0 0 6px; }
+.pane {
+  position: absolute; inset: 0; padding: 4px 0 0 6px;
+  /* content-box so the terminal is sized to the space inside the padding;
+     with border-box it overflowed and pushed the scrollbar partly off-screen. */
+  box-sizing: content-box;
+}
 .pane .xterm { height: 100%; }
+/* A wide, easy-to-grab terminal scrollbar that shows up on white and dark. */
+.pane .xterm .xterm-viewport::-webkit-scrollbar { width: 16px; }
+.pane .xterm .xterm-viewport::-webkit-scrollbar-track { background: var(--term-track, #f0f0f0); }
+.pane .xterm .xterm-viewport::-webkit-scrollbar-thumb {
+  background: var(--term-thumb, #a0a0a0); min-height: 48px; border-radius: 8px;
+  border: 3px solid transparent; background-clip: padding-box;
+}
+.pane .xterm .xterm-viewport::-webkit-scrollbar-thumb:hover { background: var(--term-thumb-hover, #707070); background-clip: padding-box; }
+.pane .xterm .xterm-viewport::-webkit-scrollbar-thumb:active { background: var(--term-thumb-hover, #707070); background-clip: padding-box; }
 
 #welcome { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .welcome-card { max-width: 560px; padding: 28px 32px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; line-height: 1.55; }
