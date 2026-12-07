@@ -827,3 +827,48 @@ pub fn answer_prompt(state: State<'_, AppState>, id: u64, response: Option<Vec<S
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// Saved host keys (right-click > Clear host key)
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+pub struct StoredHostKey {
+    pub algorithm: String,
+    pub fingerprint: String,
+}
+
+fn stored_keys(path: &PathBuf, host: &str, port: u16) -> Vec<StoredHostKey> {
+    let label = host_label(host, port);
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let hosts = parts.next()?;
+            if !hosts.split(',').any(|h| h == label) {
+                return None;
+            }
+            let algorithm = parts.next()?.to_string();
+            let data = parts.next().unwrap_or("");
+            let fingerprint = PublicKey::from_openssh(&format!("{algorithm} {data}"))
+                .map(|k| k.fingerprint(HashAlg::Sha256).to_string())
+                .unwrap_or_else(|_| "(unreadable)".into());
+            Some(StoredHostKey { algorithm, fingerprint })
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn host_keys(state: State<'_, AppState>, host: String, port: u16) -> Vec<StoredHostKey> {
+    let port = if port == 0 { 22 } else { port };
+    stored_keys(&state.ssh.known_hosts, host.trim(), port)
+}
+
+/// Forget the trusted host key(s) for a server. Returns how many were removed.
+#[tauri::command]
+pub fn clear_host_key(state: State<'_, AppState>, host: String, port: u16) -> Result<usize, String> {
+    let port = if port == 0 { 22 } else { port };
+    let n = stored_keys(&state.ssh.known_hosts, host.trim(), port).len();
+    forget_host(&state.ssh.known_hosts, host.trim(), port).map_err(es)?;
+    Ok(n)
+}

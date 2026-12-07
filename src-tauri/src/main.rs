@@ -53,6 +53,8 @@ fn main() {
             ssh::ssh_resize,
             ssh::ssh_disconnect,
             ssh::answer_prompt,
+            ssh::host_keys,
+            ssh::clear_host_key,
             securecrt::default_securecrt_path,
             securecrt::import_securecrt,
             winscp::open_winscp,

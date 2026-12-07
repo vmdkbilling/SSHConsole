@@ -367,6 +367,7 @@ function sessionMenu(e, s) {
   showMenu(e, [
     { label: "Connect", action: () => openSession(s) },
     { label: "Open in WinSCP (SFTP)", action: () => openSftp(s, null) },
+    { label: "Clear host key...", action: () => clearHostKey(s) },
     "-",
     { label: "Edit session...", action: () => editSession(s) },
     { label: "Duplicate", action: () => editSession({ ...s, id: "", name: s.name + " (copy)", savePassword: false }) },
@@ -389,8 +390,48 @@ function tabMenu(e, tab) {
     { label: "Close all sessions", action: () => closeMany(all) },
     "-",
     { label: "Clone session", action: () => openSession(tab.session) },
+    { label: "Clear host key...", action: () => clearHostKey(tab.session) },
     { label: "Open in WinSCP (SFTP)", hint: "Ctrl+Shift+S", action: () => openSftp(tab.session, tab.status === "connected" ? tab.connId : null) },
   ]);
+}
+
+async function clearHostKey(s) {
+  const host = (s.host || "").trim();
+  const port = s.port || 22;
+  const where = port === 22 ? host : `${host}:${port}`;
+  try {
+    const keys = await invoke("host_keys", { host, port });
+    if (!keys.length) {
+      await message("Clear host key", `No host key is saved for ${where}.`);
+      return;
+    }
+    const list = keys.map((k) => `${k.algorithm}\n  ${k.fingerprint}`).join("\n");
+    const ok = await modal({
+      title: `Clear host key: ${s.name || where}`,
+      wide: true,
+      body: h(
+        "div",
+        { style: "display:flex;flex-direction:column;gap:10px" },
+        h("div", { class: "msg", text: `Saved host key${keys.length > 1 ? "s" : ""} for ${where}:` }),
+        h("div", { class: "msg mono", text: list }),
+        h(
+          "div",
+          { class: "note" },
+          "After clearing, the next connection shows the server's key and asks you to trust it again. " +
+            "Use this after reinstalling a server or changing its host keys.",
+        ),
+      ),
+      buttons: [
+        { label: "Cancel", value: false },
+        { label: "Clear host key", danger: true, value: true },
+      ],
+    });
+    if (!ok) return;
+    const n = await invoke("clear_host_key", { host, port });
+    await message("Clear host key", `Removed ${n} saved host key${n === 1 ? "" : "s"} for ${where}.`);
+  } catch (e) {
+    showError(e);
+  }
 }
 
 async function closeMany(list) {
