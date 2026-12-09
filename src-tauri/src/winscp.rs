@@ -31,6 +31,20 @@ fn find_winscp(configured: &str) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
+/// WinSCP only reads PuTTY .ppk keys. Use the key itself if it is a .ppk,
+/// otherwise a .ppk copy saved next to it (e.g. `id_ecdsa` -> `id_ecdsa.ppk`).
+fn winscp_key(path: &str) -> Option<String> {
+    let path = path.trim();
+    let p = PathBuf::from(path);
+    if p.extension().map(|e| e.eq_ignore_ascii_case("ppk")).unwrap_or(false) {
+        return Some(path.to_string());
+    }
+    [PathBuf::from(format!("{path}.ppk")), p.with_extension("ppk")]
+        .into_iter()
+        .find(|c| c.is_file())
+        .map(|c| c.display().to_string())
+}
+
 fn host_for_url(host: &str) -> String {
     let h = host.trim();
     if h.contains(':') && !h.starts_with('[') {
@@ -45,7 +59,7 @@ pub async fn open_winscp(
     state: State<'_, AppState>,
     session: SessionEntry,
     tab_id: Option<String>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let settings = state.store.settings();
     let exe = find_winscp(&settings.winscp_path).ok_or_else(|| {
         "WinSCP was not found. Install it, or set its location in Settings.".to_string()
@@ -77,8 +91,22 @@ pub async fn open_winscp(
         cmd.arg("/passwordsfromfiles");
         temp_file = Some(path);
     }
+    let mut note = None;
     if !session.key_path.trim().is_empty() {
-        cmd.arg(format!("/privatekey={}", session.key_path.trim()));
+        match winscp_key(&session.key_path) {
+            Some(ppk) => {
+                cmd.arg(format!("/privatekey={ppk}"));
+            }
+            None => {
+                let key = session.key_path.trim();
+                note = Some(format!(
+                    "WinSCP can only use keys in PuTTY's .ppk format, and {key} is not one.\n\n\
+                     To fix it once: in WinSCP choose Tools > Run PuTTYgen, click Load and open \
+                     {key}, then click Save private key and save it as\n{key}.ppk\n\n\
+                     SSHConsole will then hand that .ppk to WinSCP automatically."
+                ));
+            }
+        }
     }
     if !session.name.trim().is_empty() {
         cmd.arg(format!("/sessionname={}", session.name.trim()));
@@ -91,5 +119,7 @@ pub async fn open_winscp(
             let _ = std::fs::remove_file(path);
         });
     }
-    spawned.map(|_| ()).map_err(|e| format!("Could not start WinSCP: {e}"))
+    spawned
+        .map(|_| note)
+        .map_err(|e| format!("Could not start WinSCP: {e}"))
 }

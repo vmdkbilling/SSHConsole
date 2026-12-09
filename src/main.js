@@ -1216,7 +1216,8 @@ function currentSession() {
 
 async function openSftp(session, tabId) {
   try {
-    await invoke("open_winscp", { session, tabId });
+    const note = await invoke("open_winscp", { session, tabId });
+    if (note) await message("WinSCP needs a .ppk key", note);
   } catch (e) {
     showError(e);
   }
